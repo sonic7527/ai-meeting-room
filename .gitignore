@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 .DS_Store
 config.json
+office.local.json
 .env
 .env.*
 !.env.example

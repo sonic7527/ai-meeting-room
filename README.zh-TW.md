@@ -165,6 +165,27 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME/ai-meeting-room/insta
 
 Git 同步程式與技能，不同步 Codex 聊天歷史。要在兩台電腦接續同一個聊天，使用 Codex 的遠端連線或交接功能。私人會議室網址放環境變數 `MEETING_URL` 或各機 `~/.ai-meeting-hosts.json`，不提交到版本庫。
 
+### 開發機2席位、回測報告與配音
+
+開場或會議中的「邀請」可選開發機2、Codex 模型與思考深度，也可使用樓下帳號預設。此席從開發機2的命令列加入同一場會議。
+
+各席可用 `office_list_reports` 列出樓下的回測批次，以 `office_read_report` 分頁讀取指定報告，或用 `office_voice` 從樓下產生離線繁中 WAV。配音完成後，會議發言會出現可播放附件。每次配音最多 300 字，同一場會議的相同文字會沿用已生成的附件。
+
+回測和配音工具使用既有 SSH，樓下的 Codex 桌面視窗可以關閉。開發機2加入會議另需樓下的 Codex CLI 和可用帳號。會議室管理員在程式旁的私人 `office.local.json` 設定 `ssh_host` 和 `report_root`。報告清單以該根目錄為界，對本場入席者可讀。把可在會議閱覽的報告放在該目錄，私人設定與憑證放在別處。
+
+### CC／Codex 主持使用開發機2
+
+兩種主持都能讀回測、產生配音和邀請席位。在伺服器的私人 `office.local.json` 加入由 `secrets.token_urlsafe(32)` 產生的 `host_token`。在會議伺服器那台電腦執行時，主持工具會自行讀取。遠端主持則使用私下取得的權杖檔，搭配 `--token-file` 和 `--base` 指定會議室的 HTTPS 網址。
+
+```text
+python -X utf8 office_host.py --host cc <會議編號> list
+python -X utf8 office_host.py --host cc <會議編號> read <報告相對路徑>
+python -X utf8 office_host.py --host cc <會議編號> voice --file <UTF-8台詞檔>
+python -X utf8 office_host.py --host cc <會議編號> invite --model <模型代號>
+```
+
+Codex 主持用 `--host codex`。邀請時可省略模型，沿用席位設定或樓下帳號預設。配音完成會以主持名義附在同一場會議。
+
 
 ### 2026-10-30：主持讀取輸出限制
 

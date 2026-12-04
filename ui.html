@@ -310,7 +310,6 @@ const I18N={
    briefL:"議題",sayShort:"以主持人身分發言…",gripTip:"拖拉調整議題區高度(按上方標題列可收合)"}};
 const EFF={en:{"":"default",low:"low",medium:"medium",high:"high",xhigh:"x-high",max:"max",ultra:"ultra"},
   "zh-TW":{"":"預設",low:"低",medium:"中",high:"高",xhigh:"更高",max:"最高",ultra:"極限"}};
-const ALL=["Claude","GPT","Gemini","Helper","GPT2"];
 const $=id=>document.getElementById(id);
 let LANG=(navigator.language||"").startsWith("zh")?"zh-TW":"en";
 try{const saved=localStorage.getItem("amr-lang");if(saved in I18N)LANG=saved;}catch(e){}
@@ -418,7 +417,7 @@ function renderSeats(j){
     const i=document.createElement("i");const sm=document.createElement("small");const us=(j.usage||{})[s];
     sm.textContent=j.labels[s]+(us?" · "+us.line:"");if(us){sm.title=us.tip;if(us.high)sm.style.color="var(--warn)";}
     const _bs=(j.busy_sec||{})[s];el.append(i,document.createTextNode(whoName(s)+" · "+L().state[j.seats[s]]+(j.seats[s]==="thinking"&&_bs>=60?L().busyMin(Math.floor(_bs/60)):"")+" "),sm);
-    if(!j.meta.closed&&s!=="Helper"){const isLead=(j.meta.lead||"")===s;const op=document.createElement("button");op.type="button";
+    if(!j.meta.closed&&s!=="Helper"&&s!=="開發機2"){const isLead=(j.meta.lead||"")===s;const op=document.createElement("button");op.type="button";
       op.className="opbtn"+(isLead?" on":"");op.textContent=isLead?L().operating:L().operate;op.title=isLead?L().operateOff:L().operateTip;
       op.onclick=async()=>{op.disabled=true;try{await post(R(cur)+"/lead",{seat:isLead?"":s});await open(cur);}catch(e){$("note").textContent=e.message;op.disabled=false;}};
       el.appendChild(op);}
@@ -617,7 +616,7 @@ function seatPicker(s,cfg,withCheck,agent){
   fs.appendChild(lg);
   if(s==="Helper"){const p=document.createElement("p");p.className="hint";p.textContent=L().helperNote;fs.appendChild(p);}
   if(withCheck&&!(agent&&agent.installed)){fs.classList.add("off");const p=document.createElement("p");p.className="hint";p.textContent=L().notInstalled+" — "+agent.hint;fs.appendChild(p);return fs;}
-  if(withCheck&&agent&&!agent.signed_in){const p=document.createElement("p");p.className="hint";p.textContent=L().notSigned+" — "+agent.hint;fs.appendChild(p);}
+  if(withCheck&&agent&&agent.signed_in===false){const p=document.createElement("p");p.className="hint";p.textContent=L().notSigned+" — "+agent.hint;fs.appendChild(p);}
   if(withCheck&&agent&&agent.needs_allow){const cb=fs.querySelector("input.inv");cb.checked=false;cb.disabled=true;fs.classList.add("off");
     const p=document.createElement("p");p.className="hint";p.textContent=L().allowNote;const b=document.createElement("button");b.type="button";b.className="ghost";b.textContent=L().allowBtn;
     b.onclick=async()=>{b.disabled=true;try{await post("/api/agy-allow");cb.disabled=false;cb.checked=true;fs.classList.remove("off");p.remove();b.remove();syncLead();}catch(e){p.textContent=e.message;b.disabled=false;}};
@@ -628,7 +627,7 @@ function seatPicker(s,cfg,withCheck,agent){
   opt(sm,M.models.map(m=>[m.id,mlabel(m)+(m.id&&m.id===dflt.model?" ("+L().dflt+")":"")]),cfg.model||dflt.model||"");
   fs.append(l1,sm);
   const se=document.createElement("select");se.className="e";
-  const effs=()=>{if(s==="GPT"||s==="GPT2"){const m=M.models.find(x=>x.id===sm.value);return m?m.efforts:["low","medium","high"];}return M.efforts||[];};
+  const effs=()=>{if(s==="GPT"||s==="GPT2"||s==="開發機2"){const m=M.models.find(x=>x.id===sm.value);return m?.efforts||["low","medium","high"];}return M.efforts||[];};
   const sync=()=>{const list=effs();if(!list.length){se.hidden=true;l2.hidden=true;return;}se.hidden=false;l2.hidden=false;
     opt(se,[["",L().dflt]].concat(list.map(e=>[e,EFF[LANG][e]||e])),se.value||cfg.effort||dflt.effort||"");};
   const l2=document.createElement("label");l2.className="s";l2.textContent=L().effort;fs.append(l2,se);
@@ -638,12 +637,12 @@ function seatPicker(s,cfg,withCheck,agent){
 function readPickers(box){const out={};box.querySelectorAll("fieldset").forEach(fs=>{const m=fs.querySelector("select.m"),e=fs.querySelector("select.e");
   if(m)out[fs.dataset.seat]={model:m.value,effort:e&&!e.hidden?e.value:""};});return out;}
 function invited(){return[...$("invite").querySelectorAll("fieldset")].filter(fs=>{const c=fs.querySelector("input.inv");return c&&c.checked;}).map(fs=>fs.dataset.seat);}
-function syncLead(){const keep=$("f-lead").value;opt($("f-lead"),[["",L().equal]].concat(invited().filter(s=>s!=="Helper").map(s=>[s,L().leads(s)])),keep);}
+function syncLead(){const keep=$("f-lead").value;opt($("f-lead"),[["",L().equal]].concat(invited().filter(s=>s!=="Helper"&&s!=="開發機2").map(s=>[s,L().leads(s)])),keep);}
 
 $("newBtn").onclick=async()=>{
   $("f-err").textContent="";$("f-lang").value=LANG;
   try{[MODELS,AGENTS]=await Promise.all([api("/api/models"),api("/api/agents")]);
-    const box=$("invite");box.textContent="";for(const s of ALL)box.appendChild(seatPicker(s,(MODELS.last||{})[s]||{},true,AGENTS[s]));syncLead();
+    const box=$("invite");box.textContent="";for(const s of Object.keys(AGENTS))box.appendChild(seatPicker(s,(MODELS.last||{})[s]||{},true,AGENTS[s]));syncLead();
     const ps=await api("/api/projects");const sel=$("f-proj");
     opt(sel,ps.map(p=>[p.path,p.name+"  ("+p.path+")"]).concat([["__other",L().other]]),sel.value||(ps[0]&&ps[0].path)||"__other");
     sel.onchange=()=>{$("f-proj-other").hidden=sel.value!=="__other";};sel.onchange();
@@ -662,7 +661,7 @@ $("form").addEventListener("submit",async e=>{e.preventDefault();
 });
 $("inviteBtn").onclick=async()=>{$("i-err").textContent="";
   try{[MODELS,AGENTS]=await Promise.all([api("/api/models"),api("/api/agents")]);const box=$("invSeats");box.textContent="";
-    const free=ALL.filter(s=>!curSeats.includes(s)||curState[s]==="away");
+    const free=Object.keys(AGENTS).filter(s=>!curSeats.includes(s)||curState[s]==="away");
     if(!free.length){const p=document.createElement("p");p.className="hint";p.textContent=L().allSeated;box.appendChild(p);}
     for(const s of free)box.appendChild(seatPicker(s,(MODELS.last||{})[s]||{},true,AGENTS[s]));}catch(e){$("i-err").textContent=e.message;}
   $("dlg3").showModal();};
