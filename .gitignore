@@ -6,3 +6,5 @@ office.local.json
 .env
 .env.*
 !.env.example
+api.local.json
+api.exhausted.json

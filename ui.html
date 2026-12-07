@@ -182,6 +182,33 @@ fieldset label.s{display:block;font-size:12px;color:var(--ink-2);margin:8px 0 4p
 #sideBtn{padding:4px 9px;font-size:12px;line-height:1;flex:0 0 auto}
 body.nocol aside{display:none}
 @media (max-width:820px){#sideBtn{display:none}}
+#anno{position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.88);display:flex;flex-direction:column}
+#anno[hidden]{display:none}
+#anno .bar{display:flex;gap:8px;align-items:center;padding:8px;flex-wrap:wrap;color:#fff;font-size:14px}
+#anno .bar button{font-size:15px;padding:6px 14px;border-radius:8px;border:0;cursor:pointer}
+#anno .bar .go{background:#e53935;color:#fff;font-weight:bold}
+#anno .bar .sw{width:26px;height:26px;border-radius:50%;padding:0;border:3px solid transparent}
+#anno .bar .sw.on{border-color:#fff}
+#anno .wrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:6px}
+#anno canvas{max-width:100%;max-height:100%;touch-action:none;cursor:crosshair;background:#fff}
+.annobtn{display:inline-block;margin:4px 0 2px;font-size:13px;padding:3px 10px;border-radius:6px;border:1px solid #e53935;color:#e53935;background:transparent;cursor:pointer}
+/* 2026-12-07 站長：筆電看影片上方佔太多，加「精簡版面」可伸縮，保留最大空間給對話 */
+#compactBtn{padding:4px 9px;font-size:12px;line-height:1;flex:0 0 auto}
+.body video{max-height:min(640px,calc(100dvh - 190px))}
+.body img{max-height:min(520px,calc(100dvh - 190px))}
+body.compact header{padding:4px 12px;gap:4px 8px;flex-wrap:nowrap}
+body.compact header h2{font-size:15px;flex:0 1 auto;max-width:28%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.compact .seats{order:0;flex:1 1 auto;flex-wrap:nowrap;overflow-x:auto;gap:4px;min-width:0;scrollbar-width:thin}
+body.compact .seat{font-size:12px;padding:0 8px;gap:5px}
+body.compact .seat small,body.compact .seat .opbtn,body.compact .seat .leave{display:none}
+body.compact header>button:not(#sideBtn):not(#compactBtn):not(.mob){padding:3px 9px;font-size:12px;white-space:nowrap;flex:0 0 auto}
+body.compact #inviteBtn,body.compact #cfgBtn{display:none}
+body.compact .brief{display:none}
+body.compact .log{padding-top:10px;gap:12px}
+body.compact footer{padding:6px 16px}
+body.compact footer textarea{min-height:38px;padding:7px 10px}
+body.compact .note{display:none}
+@media (max-width:820px){#compactBtn{display:none}}
 </style></head><body>
 <aside>
   <div class="top">
@@ -195,6 +222,7 @@ body.nocol aside{display:none}
   <header>
     <button type="button" class="mob" id="navBtn">☰</button>
     <button type="button" class="ghost" id="sideBtn" title="收合/展開左側會議清單">◀</button>
+    <button type="button" class="ghost" id="compactBtn" title="精簡／展開上方區塊（席位、議題）">▲</button>
     <h2 id="title" data-t="pick"></h2>
     <button type="button" class="mob" id="moreBtn">⋯</button>
     <div class="seats" id="seats"></div>
@@ -213,6 +241,10 @@ body.nocol aside{display:none}
   <div id="replybar" hidden><span id="replytxt"></span><button type="button" id="replyx" aria-label="cancel">×</button></div>
   <div id="pending"></div>
   <footer><button type="button" class="ghost" id="clip" disabled>📎</button><button type="button" class="ghost" id="mic" disabled aria-label="錄音">🎤</button><input type="file" id="pick" multiple hidden aria-label="選擇參考附件（不限檔案類型）"><textarea id="say" disabled></textarea><button class="primary" id="send" disabled data-t="send"></button></footer>
+<div id="anno" hidden><div class="bar"><b>圈出畫錯的地方</b>
+<button type="button" class="sw on" data-c="#ff1744" style="background:#ff1744"></button><button type="button" class="sw" data-c="#ffea00" style="background:#ffea00"></button><button type="button" class="sw" data-c="#00e5ff" style="background:#00e5ff"></button>
+<button type="button" id="annoUndo">復原</button><button type="button" id="annoClear">全部擦掉</button><button type="button" id="annoCancel">取消</button><button type="button" class="go" id="annoDone">完成，附到回覆</button></div>
+<div class="wrap"><canvas id="annoCv"></canvas></div></div>
   <div id="ctx" hidden></div>
   <div class="note" id="note"></div>
 </main>
@@ -382,13 +414,15 @@ function add(m){
     else if(/\.(mp3|m4a|wav)$/i.test(f)){const au=document.createElement("audio");au.src=src;au.controls=true;au.preload="none";body.appendChild(au);}
     else if(/\.(png|jpe?g|webp|gif)$/i.test(f)){const a=document.createElement("a");a.href=src;a.target="_blank";a.rel="noopener";
       const im=document.createElement("img");im.loading="lazy";im.decoding="async";im.src=/\.gif$/i.test(f)?src:src+"?w="+(window.innerWidth<800?960:1600);im.alt=m.who;a.appendChild(im);body.appendChild(a);
-      im.onerror=()=>{a.textContent="📎 "+f+" · 圖片載入失敗，按這裡開新分頁看";a.className="file-attachment";};}
+      im.onerror=()=>{a.textContent="📎 "+f+" · 圖片載入失敗，按這裡開新分頁看";a.className="file-attachment";};
+      if(!/\.gif$/i.test(f)){const ab=document.createElement("button");ab.type="button";ab.className="annobtn";ab.textContent="✎ 圈錯";ab.title="在這張圖上用畫筆圈出錯的地方，完成後附在回覆裡";ab.onclick=()=>openAnno(m,src,f);body.appendChild(document.createElement("br"));body.appendChild(ab);}}
     else{const a=document.createElement("a");a.href=src;a.download=f.replace(/^up_[0-9a-f]+_/i,"");a.className="file-attachment";
       a.textContent="📎 "+a.download+" · 下載附件";body.appendChild(a);}}
   const q=/^↩ #(\d+) ([^：\n]+)：([^\n]*)\n?/.exec(m.text);
-  if(q){body.textContent=m.text.slice(q[0].length);const qt=document.createElement("div");qt.className="quote";qt.textContent=q[2]+"："+q[3];
+  if(q){const tn=body.firstChild;if(tn&&tn.nodeType===3)tn.nodeValue=m.text.slice(q[0].length);else body.prepend(document.createTextNode(m.text.slice(q[0].length)));const qt=document.createElement("div");qt.className="quote";qt.textContent=q[2]+"："+q[3];
     qt.onclick=()=>{const t=document.querySelector('.msg[data-seq="'+q[1]+'"]');if(t){t.scrollIntoView({behavior:"smooth",block:"center"});t.classList.add("flash");setTimeout(()=>t.classList.remove("flash"),1200);}};
     body.prepend(qt);}
+  linkifyBody(body);   // 2026-12-07 站長：網址要能直接點
   box.dataset.seq=m.seq;
   if(m.who!=="system"){const acts=document.createElement("span");acts.className="msgacts";
     const mk=(label,title,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=label;b.title=title;b.onclick=fn;acts.appendChild(b);};
@@ -411,6 +445,10 @@ function refreshAcks(){
     for(const s of curSeats){if(s==="Helper")continue;const ok=(SEQS[s]||[]).some(x=>x>q);const sp=document.createElement("span");sp.className=ok?"ok":"wait";sp.textContent=whoName(s)+(ok?L().replied:L().pending);a.appendChild(sp);}});
 }
 const EXT={};
+function linkifyBody(el){const re=/https?:\/\/[^\s<>"'）」】，。、]+/g;
+  for(const n of [...el.childNodes]){if(n.nodeType!==3)continue;const t=n.nodeValue;re.lastIndex=0;if(!re.test(t))continue;re.lastIndex=0;
+    const f=document.createDocumentFragment();let i=0,mm;while((mm=re.exec(t))){f.append(t.slice(i,mm.index));const a=document.createElement("a");a.href=mm[0];a.target="_blank";a.rel="noopener";a.textContent=mm[0];f.append(a);i=mm.index+mm[0].length;}
+    f.append(t.slice(i));n.replaceWith(f);}}
 function renderSeats(j){
   const box=$("seats");box.textContent="";
   for(const s of curSeats){const el=document.createElement("span");el.className="seat "+j.seats[s];el.dataset.seat=s;
@@ -691,7 +729,39 @@ applyLang();
 api("/api/info").then(i=>{if(i.host_name&&i.host_name!==I18N["zh-TW"].host){const z=I18N["zh-TW"];z.say=z.say.replace(z.host,i.host_name);z.sayShort=z.sayShort.replace(z.host,i.host_name);z.host=i.host_name;if(LANG!=="en")applyLang();}}).catch(()=>{});
 const h=decodeURIComponent(location.hash.slice(1));if(h)open(h);
 setInterval(()=>{if(!document.hidden)loadList();},10000);
+// 2026-12-07 站長：會議頁改版後，已開著的分頁還在跑舊版（回覆附圖看不到）→ 每 30 秒比對版本，有新版且沒在打字、沒在圈圖就自動重新載入
+(()=>{let V0=null;const chk=async()=>{try{const r=await fetch("/",{cache:"no-store"});const t=await r.text();let h=0;for(let i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))|0;const j={v:h};if(V0===null){V0=j.v;return;}
+ if(j.v!==V0){const say=document.getElementById("say");const busy=(say&&say.value.trim())||!document.getElementById("anno").hidden;if(!busy)location.reload();}}catch(e){}};
+ chk();setInterval(chk,30000);})();
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){poll();loadList();}});
 </script>
-<script>(()=>{const b=document.getElementById("sideBtn");const set=c=>{document.body.classList.toggle("nocol",c);b.textContent=c?"▶":"◀";try{localStorage.setItem("navCollapsed",c?"1":"")}catch(e){}};let c0=false;try{c0=localStorage.getItem("navCollapsed")==="1"}catch(e){}set(c0);b.onclick=()=>set(!document.body.classList.contains("nocol"));})();</script>
+<script>(()=>{const b=document.getElementById("sideBtn");const set=c=>{document.body.classList.toggle("nocol",c);b.textContent=c?"▶":"◀";try{localStorage.setItem("navCollapsed",c?"1":"")}catch(e){}};let c0=false;try{c0=localStorage.getItem("navCollapsed")==="1"}catch(e){}set(c0);b.onclick=()=>set(!document.body.classList.contains("nocol"));})();// 2026-12-07 站長：在席位貼的圖上用畫筆圈出錯的地方，完成後當附件、自動設成回覆那則
+let ANNO=null;
+function openAnno(m,src,f){if(!cur||closed)return;const cv=$("annoCv"),ctx=cv.getContext("2d"),img=new Image();
+  img.onload=()=>{const k=Math.min(1,2400/img.naturalWidth);cv.width=Math.round(img.naturalWidth*k);cv.height=Math.round(img.naturalHeight*k);
+    ANNO={m,f,img,strokes:[],cur:null,color:"#ff1744",lw:Math.max(4,Math.round(cv.width*0.006))};annoDraw();$("anno").hidden=false;};
+  img.onerror=()=>{$("note").textContent="圖片載入失敗，不能圈";};img.src=src;}
+function annoDraw(){const cv=$("annoCv"),ctx=cv.getContext("2d");ctx.drawImage(ANNO.img,0,0,cv.width,cv.height);
+  ctx.lineCap="round";ctx.lineJoin="round";
+  for(const s of ANNO.strokes.concat(ANNO.cur?[ANNO.cur]:[])){if(s.pts.length<1)continue;ctx.strokeStyle=s.c;ctx.lineWidth=ANNO.lw;
+    ctx.beginPath();ctx.moveTo(s.pts[0][0],s.pts[0][1]);for(const p of s.pts.slice(1))ctx.lineTo(p[0],p[1]);if(s.pts.length===1)ctx.lineTo(s.pts[0][0]+0.1,s.pts[0][1]);ctx.stroke();}}
+function annoPt(e){const cv=$("annoCv"),r=cv.getBoundingClientRect();return[(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height];}
+(()=>{const cv=$("annoCv");
+  cv.addEventListener("pointerdown",e=>{if(!ANNO)return;e.preventDefault();cv.setPointerCapture(e.pointerId);ANNO.cur={c:ANNO.color,pts:[annoPt(e)]};annoDraw();});
+  cv.addEventListener("pointermove",e=>{if(!ANNO||!ANNO.cur)return;e.preventDefault();ANNO.cur.pts.push(annoPt(e));annoDraw();});
+  const end=e=>{if(!ANNO||!ANNO.cur)return;ANNO.strokes.push(ANNO.cur);ANNO.cur=null;annoDraw();};
+  cv.addEventListener("pointerup",end);cv.addEventListener("pointercancel",end);
+  document.querySelectorAll("#anno .sw").forEach(b=>b.onclick=()=>{if(!ANNO)return;ANNO.color=b.dataset.c;document.querySelectorAll("#anno .sw").forEach(x=>x.classList.toggle("on",x===b));});
+  $("annoUndo").onclick=()=>{if(ANNO){ANNO.strokes.pop();annoDraw();}};
+  $("annoClear").onclick=()=>{if(ANNO){ANNO.strokes=[];annoDraw();}};
+  $("annoCancel").onclick=()=>{ANNO=null;$("anno").hidden=true;};
+  $("annoDone").onclick=()=>{if(!ANNO)return;if(!ANNO.strokes.length){$("anno").hidden=true;ANNO=null;return;}
+    const a=ANNO;$("annoCv").toBlob(b=>{const base=a.f.replace(/^up_[0-9a-f]+_/i,"").replace(/\.[^.]+$/,"");
+      const file=new File([b],"圈註_"+base+".png",{type:"image/png"});ANNO=null;$("anno").hidden=true;
+      startReply(a.m);uploadFiles([file]);$("say").placeholder="說明圈起來的地方哪裡錯…";},"image/png");};
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&ANNO){ANNO=null;$("anno").hidden=true;}});})();
+</script>
+<script>(()=>{const b=document.getElementById("compactBtn");const set=c=>{document.body.classList.toggle("compact",c);b.textContent=c?"▼":"▲";b.title=c?"展開上方區塊（議題、席位細節、邀請）":"精簡上方區塊，保留最大空間給對話";try{localStorage.setItem("amrCompact",c?"1":"0")}catch(e){}};let c0=innerHeight<950;try{const v=localStorage.getItem("amrCompact");if(v)c0=v==="1"}catch(e){}set(c0);b.onclick=()=>set(!document.body.classList.contains("compact"));})();</script>
 </body></html>
+
+<!-- ver 2026-12-07 自動換新版 -->

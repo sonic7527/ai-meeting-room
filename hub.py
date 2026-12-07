@@ -231,9 +231,49 @@ def make_frames(room, f):
         json.dump({"duration_sec": round(dur, 1)}, fh)
 
 
+WEB_BIG = 30 << 20   # 超過 30 MB 的影片另轉 720p 給網頁播放（站長 2026-11-28：手機外網看片忽快忽慢）
+
+
+def web_path(src):
+    return os.path.join(os.path.dirname(src), ".web", os.path.basename(src))
+
+
+def make_web(src):
+    """網頁播放用副本：索引移到檔頭（不用等下載到檔尾才能播）；大檔另轉 720p。原檔不動。"""
+    ff = _tool("ffmpeg")
+    dst = web_path(src)
+    if not ff or os.path.isfile(dst) or os.path.splitext(src)[1].lower() not in (".mp4", ".mov"):
+        return
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp = dst + ".tmp.mp4"
+    if os.path.getsize(src) > WEB_BIG:
+        args = ["-vf", "scale='min(1280,iw)':-2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k"]
+    else:
+        with open(src, "rb") as fh:
+            head = fh.read(1 << 20)
+        if b"moov" in head:
+            return  # 索引已在檔頭、檔案也不大：直接播原檔
+        args = ["-c", "copy"]
+    try:
+        r = subprocess.run([ff, "-v", "error", "-y", "-i", src, *args, "-movflags", "+faststart", tmp],
+                           capture_output=True, timeout=3600, creationflags=NO_WINDOW)
+        if r.returncode == 0 and os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
+            os.replace(tmp, dst)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if os.path.isfile(tmp):
+        os.remove(tmp)
+
+
+def _video_jobs(room, f):
+    make_web(os.path.join(room.dir, f))
+    make_frames(room, f)
+
+
 def frames_later(room, f):
     if os.path.splitext(f)[1].lower() in VIDEO_EXT:
-        threading.Thread(target=make_frames, args=(room, f), daemon=True).start()
+        threading.Thread(target=_video_jobs, args=(room, f), daemon=True).start()
 
 
 def attachment_name(name):
@@ -686,6 +726,73 @@ def _ver(p):
     parts = os.path.normpath(os.path.dirname(p)).split(os.sep)
     v = next((x for x in reversed(parts) if re.fullmatch(r"\d+(\.\d+)+", x)), parts[-1])
     return tuple(int(x) if x.isdigit() else 0 for x in v.split("."))
+
+
+RUN_MARK = chr(10) + "=== "   # 每次入席在日誌寫的開頭行
+API_OUT_RE = re.compile(r"credit balance is too low|insufficient[_ ]credit|out of credits", re.I)
+API_LOCAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "api.local.json")
+API_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "api.exhausted.json")
+
+
+def _api_cfg():
+    try:
+        with open(API_LOCAL, encoding="utf-8-sig") as f:
+            return json.load(f) or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def claude_seat_api_key():
+    """程式旁的私人 api.local.json {"anthropic_api_key": "...", "refresh_day": 6}:有金鑰就讓助手席位改用 Console API 額度(其他 Claude 席位照舊用訂閱)。
+    額度用完(席位日誌出現餘額不足)會寫 api.exhausted.json,到下個補點日前自動改回訂閱。不進版本庫。"""
+    key = str(_api_cfg().get("anthropic_api_key") or "").strip()
+    if not key.startswith("sk-ant-"):
+        return ""
+    try:
+        with open(API_OUT, encoding="utf-8") as f:
+            if time.time() < float(json.load(f).get("until") or 0):
+                return ""
+    except (OSError, ValueError, AttributeError):
+        pass
+    h = usage_helper_api()   # 估算本期花費已超過月預算也當用完(站長 12/06：API 吃完要改吃訂閱，不能一直維持 API)
+    if h and h["left"] <= 0:
+        mark_api_exhausted()
+        return ""
+    return key
+
+
+_API_SWITCHED = {}
+
+
+def helper_api_over_budget(room):
+    """助手正用 API 金鑰跑、但估算本期已超過月預算:記為用完並改用訂閱重新入席。"""
+    if HELPER not in room_seats(room) or claude_seat_api_key():
+        return False
+    log = os.path.join(LOCAL, "seats", room.id, HELPER + ".log")
+    try:
+        with open(log, "rb") as fh:
+            fh.seek(max(os.path.getsize(log) - 2_000_000, 0))
+            tail = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return False
+    src = re.findall(r'"apiKeySource":"([A-Za-z_]+)"', tail)
+    if not src or src[-1] != "ANTHROPIC_API_KEY" or time.time() - _API_SWITCHED.get(room.id, 0) < 600:
+        return False
+    _API_SWITCHED[room.id] = time.time()
+    room.add("system", f"【API 額度用完】{HELPER} 本期估算已超過月預算，改用訂閱額度重新入席。")
+    start_seat(room, HELPER, restart=True)
+    return True
+
+
+def mark_api_exhausted():
+    """API 額度用完:記到下個補點日(預設每月 6 日 00:00),之前助手都用訂閱。"""
+    day = int(_api_cfg().get("refresh_day") or 6)
+    t = time.localtime()
+    y, mo = (t.tm_year, t.tm_mon) if t.tm_mday < day else (t.tm_year + (t.tm_mon == 12), t.tm_mon % 12 + 1)
+    until = time.mktime((y, mo, day, 0, 0, 0, 0, 0, -1))
+    with open(API_OUT, "w", encoding="utf-8") as f:
+        json.dump({"since": now_iso(), "until": until, "until_text": time.strftime("%Y-%m-%d", time.localtime(until))}, f, ensure_ascii=False)
+    return time.strftime("%m/%d", time.localtime(until))
 
 
 def find_codex():
@@ -1373,6 +1480,9 @@ def start_seat(room, seat, restart=False):
             cwd = os.path.join(seat_dir, seat.lower())
             os.makedirs(cwd, exist_ok=True)
         env["MCP_TOOL_TIMEOUT"] = "300000"
+        api_key = claude_seat_api_key() if seat == HELPER else ""   # 站長 12/5:只有助手改用 Console API 額度(私人 api.local.json;沒有或用完就用訂閱)
+        if api_key:
+            env["ANTHROPIC_API_KEY"] = api_key
     room.meta.setdefault("tickets", {})[seat] = ticket
     room.save_meta()
     with open(os.path.join(seat_dir, f"{seat}.log"), "a", encoding="utf-8") as log:
@@ -1469,15 +1579,55 @@ def usage_gpt():
     return None
 
 
+CLAUDE_RL_CACHE = {}   # 檔案路徑 → (已掃到的位元組數, 最後一筆 rate_limit_event 那一行)
+
+
+def _last_rate_line(path):
+    """找 Claude.log 最後一筆 rate_limit_event。
+    2026-12-01:長會議的 log 到 86 MB,最後一筆事件在倒數 17 MB 處,舊寫法只看最後 16 MB 就落回別場舊檔、顯示「讀不到」。
+    改成第一次從檔尾往前分塊找到為止,之後只掃新增的位元組。"""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return None
+    done, line = CLAUDE_RL_CACHE.get(path, (0, None))
+    if size < done:
+        done, line = 0, None
+    key = b'"rate_limit_event"'
+    with open(path, "rb") as f:
+        if done == 0:
+            end, chunk = size, 8 << 20
+            while end > 0 and line is None:
+                start = max(0, end - chunk)
+                f.seek(start)
+                buf = f.read(end - start + 4096)
+                i = buf.rfind(key)
+                if i >= 0:
+                    a = buf.rfind(b"\n", 0, i) + 1
+                    b = buf.find(b"\n", i)
+                    if b < 0:
+                        f.seek(start + a)
+                        line = f.readline().decode("utf-8", "replace")
+                    else:
+                        line = buf[a:b].decode("utf-8", "replace")
+                end = start
+        else:
+            f.seek(done)
+            buf = f.read(size - done)
+            cut = buf.rfind(b"\n") + 1   # 最後一行可能還在寫,只吃到最後一個換行,下次再接著掃
+            for raw in buf[:cut].split(b"\n"):
+                if key in raw:
+                    line = raw.decode("utf-8", "replace")
+            size = done + cut
+    CLAUDE_RL_CACHE[path] = (size, line)
+    return line
+
+
 def usage_claude():
     files = sorted(glob.glob(os.path.join(LOCAL, "seats", "*", "Claude.log")), key=os.path.getmtime, reverse=True)[:5]
     for f in files:
-        text = _tail(f)
-        if '"rate_limit_event"' not in text:
-            text = _tail(f, 16 << 20)
-        for line in reversed(text.splitlines()):
-            if '"rate_limit_event"' not in line:
-                continue
+        line = _last_rate_line(f)
+        if line:
             try:
                 info = json.loads(line).get("rate_limit_info") or {}
             except ValueError:
@@ -1500,6 +1650,78 @@ def usage_gemini(room):
             except (ValueError, AttributeError):
                 pass
     return {"tokens": total}
+
+
+API_PRICE = {"opus": (4.0, 20.0), "sonnet": (2.0, 10.0), "haiku": (0.1, 0.5)}   # 每百萬 token 美元(輸入,輸出);寫快取 1.25 倍、讀快取 0.05 倍
+
+
+def _api_cycle_start():
+    day = int(_api_cfg().get("refresh_day") or 6)
+    t = time.localtime()
+    y, mo = (t.tm_year, t.tm_mon) if t.tm_mday >= day else (t.tm_year - (t.tm_mon == 1), (t.tm_mon - 2) % 12 + 1)
+    return time.mktime((y, mo, day, 0, 0, 0, 0, 0, -1))
+
+
+_HELPER_SPEND = {}   # 檔案 -> {"off": 已讀位置, "api": 目前這段是否用 API 金鑰, "msgs": {訊息id: (時間, 美元)}}
+
+
+def usage_helper_api():
+    """助手用 API 金鑰時的本期花費:逐則 assistant 訊息依它自己的 timestamp 判斷是否在本期(跨補點日的長程序也算得到),
+    依模型價格估算;同一則訊息只算一次。日誌增量讀取,不每次重讀整檔。"""
+    if not str(_api_cfg().get("anthropic_api_key") or "").startswith("sk-ant-"):
+        return None
+    start, spent = _api_cycle_start(), 0.0
+    for f in glob.glob(os.path.join(LOCAL, "seats", "*", HELPER + ".log")):
+        if os.path.getmtime(f) < start:
+            continue
+        st = _HELPER_SPEND.setdefault(f, {"off": 0, "api": False, "msgs": {}})
+        try:
+            size = os.path.getsize(f)
+            if size < st["off"]:
+                st.update(off=0, api=False, msgs={})
+            with open(f, "rb") as fh:
+                fh.seek(st["off"])
+                data = fh.read()
+        except OSError:
+            continue
+        cut = data.rfind(b"\n") + 1
+        st["off"] += cut
+        for raw in data[:cut].decode("utf-8", "replace").splitlines():
+            if raw.startswith("=== "):
+                st["api"] = False
+                continue
+            if '"subtype":"init"' in raw and '"apiKeySource"' in raw:
+                st["api"] = '"apiKeySource":"ANTHROPIC_API_KEY"' in raw
+                continue
+            if not st["api"] or '"type":"assistant"' not in raw or '"usage"' not in raw:
+                continue
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue
+            msg = row.get("message") or {}
+            mid = msg.get("id")
+            if not mid or mid in st["msgs"]:
+                continue
+            try:
+                ts = time.mktime(time.strptime(str(row.get("timestamp"))[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+            except ValueError:
+                ts = time.time()
+            u, model = msg.get("usage") or {}, str(msg.get("model") or "sonnet")
+            pin, pout = next((v for k, v in API_PRICE.items() if k in model), API_PRICE["sonnet"])
+            st["msgs"][mid] = (ts, (int(u.get("input_tokens") or 0) * pin + int(u.get("cache_creation_input_tokens") or 0) * pin * 1.25
+                                    + int(u.get("cache_read_input_tokens") or 0) * pin * 0.05 + int(u.get("output_tokens") or 0) * pout) / 1e6)
+        spent += sum(c for t, c in st["msgs"].values() if t >= start)
+    budget = float(_api_cfg().get("monthly_usd") or 200)
+    out_until = ""
+    try:
+        with open(API_OUT, encoding="utf-8") as f:
+            o = json.load(f)
+        if time.time() < float(o.get("until") or 0):
+            out_until = o.get("until_text") or ""
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {"spent": spent, "left": max(budget - spent, 0.0), "budget": budget, "out_until": out_until}
 
 
 def seat_usage(room):
@@ -1536,6 +1758,15 @@ def seat_usage(room):
     out["Gemini"] = {"line": (f"本場 {g / 10000:.1f} 萬 token" if zh else f"{g / 1000:.0f}k tokens this meeting"),
                      "tip": ("Google 沒有提供剩餘額度,只能顯示這場會議用掉的量" if zh
                              else "Google does not expose remaining quota; this is what this meeting used"), "high": False}
+    try:
+        h = usage_helper_api()
+    except Exception:
+        h = None
+    if h:
+        out[HELPER] = ({"line": f"API 已用完、改用訂閱到 {h['out_until']}", "tip": "助手的 Console API 額度用完,補點日後自動改回 API", "high": True}
+                       if h["out_until"] else
+                       {"line": f"API 剩約 ${h['left']:.2f}", "tip": f"本期已用約 ${h['spent']:.2f}／${h['budget']:.0f}(依助手日誌用量估算,實際以 Console 為準)",
+                        "high": h["left"] < h["budget"] * 0.2})
     USAGE_CACHE[key] = (time.time(), out)
     return out
 
@@ -1546,6 +1777,9 @@ def _exit_reason(room, seat):
             tail = f.read()[-6000:]
     except OSError:
         return "?"
+    run = tail[tail.rfind(RUN_MARK):] if RUN_MARK in tail else tail
+    if seat == HELPER and API_OUT_RE.search(run) and claude_seat_api_key():
+        return "api_out:" + mark_api_exhausted()
     if LIMIT_RE.search(tail):
         when = re.search(r"try again at ([^.\n\"]+)", tail)
         left = ([None] + list(re.finditer(r"Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", tail)))[-1]
@@ -1571,6 +1805,10 @@ def watchdog():
         for room in list(ROOMS.values()):
             if room.meta.get("closed"):
                 continue
+            try:
+                helper_api_over_budget(room)
+            except Exception as e:
+                room.add("system", tx(room, "seat_fail", seat=HELPER, err=e))
             for seat in room_seats(room):
                 key = (room.id, seat)
                 p = room.procs.get(seat)
@@ -1583,6 +1821,13 @@ def watchdog():
                     stop_seat(room, seat)
                     room.add("system", tx(room, "limit_hit", seat=seat, when=why[6:] or "?"))
                     USAGE_CACHE.pop(room.id, None)
+                    continue
+                if why.startswith("api_out:"):   # API 額度用完:這次起改用訂閱重新入席(不算失敗次數)
+                    room.add("system", f"【API 額度用完】{seat} 改回用訂閱額度重新入席；{why[8:]} 補點後自動恢復用 API。")
+                    try:
+                        start_seat(room, seat)
+                    except Exception as e:
+                        room.add("system", tx(room, "seat_fail", seat=seat, err=e))
                     continue
                 if why == "done":
                     turns = [t for t in TURN_ENDS.get(key, []) if time.time() - t < 900]
@@ -2389,6 +2634,9 @@ class H(BaseHTTPRequestHandler):
                 if not any(parts[2] in (m.get("imgs") or []) for m in msgs):
                     return self._send(404, {"error": "找不到附件"})
             if ext in MEDIA_EXT:
+                wp = web_path(p)
+                if ext in VIDEO_EXT and not parse_qs(u.query).get("orig") and os.path.isfile(wp):
+                    return self._send_file(wp, "video/mp4", headers={"Cache-Control": FILE_CACHE})
                 return self._send_file(p, MEDIA_EXT[ext], headers={"Cache-Control": FILE_CACHE})
             if ext in IMG_EXT and ext != ".gif":
                 w = (parse_qs(u.query).get("w") or [""])[0]
