@@ -412,7 +412,8 @@ function add(m){
       const fr=document.createElement("iframe");fr.loading="lazy";fr.src=src;fr.title=f;
       big.onclick=()=>{box.classList.toggle("full");big.textContent=box.classList.contains("full")?L().shrink:L().enlarge;};
       bar.append(nm,big,tab);box.append(bar,fr);body.appendChild(box);}
-    else if(/\.(mp4|webm|mov)$/i.test(f)){const v=document.createElement("video");v.src=src;v.controls=true;v.preload="none";v.playsInline=true;body.appendChild(v);}
+    else if(/\.(mp4|webm|mov)$/i.test(f)){const v=document.createElement("video");v.src=src;v.controls=true;v.preload="none";v.playsInline=true;body.appendChild(v);
+      const dl=document.createElement("a");dl.href=src+"?orig=1";dl.download=f.replace(/^up_[0-9a-f]+_/i,"");dl.className="file-attachment";dl.textContent="⬇ 下載原檔（播放器存下來的是網頁預覽小檔）";body.appendChild(document.createElement("br"));body.appendChild(dl);}
     else if(/\.(mp3|m4a|wav)$/i.test(f)){const au=document.createElement("audio");au.src=src;au.controls=true;au.preload="none";body.appendChild(au);}
     else if(/\.(png|jpe?g|webp|gif)$/i.test(f)){const a=document.createElement("a");a.href=src;a.target="_blank";a.rel="noopener";
       const im=document.createElement("img");im.loading="lazy";im.decoding="async";im.src=/\.gif$/i.test(f)?src:src+"?w="+(window.innerWidth<800?960:1600);im.alt=m.who;a.appendChild(im);body.appendChild(a);
